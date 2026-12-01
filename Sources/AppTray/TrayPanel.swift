@@ -19,7 +19,7 @@ final class TrayPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
         let content = rootView
-            .background(VisualEffectBackground())
+            .background(GlassBackground(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         contentView = NSHostingView(rootView: content)
 
@@ -53,8 +53,17 @@ final class TrayPanel: NSPanel {
     }
 }
 
-private struct VisualEffectBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
+/// The system glass material (macOS 26+), falling back to the popover material on older systems.
+private struct GlassBackground: NSViewRepresentable {
+    let cornerRadius: CGFloat
+
+    func makeNSView(context: Context) -> NSView {
+        if #available(macOS 26.0, *) {
+            let view = NSGlassEffectView()
+            view.style = .regular
+            view.cornerRadius = cornerRadius
+            return view
+        }
         let view = NSVisualEffectView()
         view.material = .popover
         view.blendingMode = .behindWindow
@@ -63,5 +72,5 @@ private struct VisualEffectBackground: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
