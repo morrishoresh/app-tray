@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: - Tray
 
-    /// The tray closes when the status item is clicked or an app is opened from it,
+    /// The tray closes when the status item is clicked, Esc is pressed or an app is opened from it,
     /// but not when another app is activated.
     @objc private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {
@@ -44,7 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 onOpen: { [weak self] url in self?.open(url) },
                 trayFrame: { [weak self] in self?.panel?.frame }
             ),
-            anchor: sender
+            anchor: sender,
+            onEscape: { [weak self] in self?.closeTray() }
         )
         panel.show()
         self.panel = panel
