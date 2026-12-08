@@ -2,7 +2,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 
-/// Menu bar item that accepts dragged .app bundles and shows them in a tray panel.
+/// Menu bar item that accepts dragged .app bundles and scripts and shows them in a tray panel.
 /// Dragging-destination callbacks arrive via the status bar window's delegate.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     // MARK: - Tray
 
-    /// The tray closes when the status item is clicked, Esc is pressed or an app is opened from it,
+    /// The tray closes when the status item is clicked, Esc is pressed or an item is opened from it,
     /// but not when another app is activated.
     @objc private func toggleTray(_ sender: NSStatusBarButton) {
         if panel != nil {
@@ -58,31 +58,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func open(_ url: URL) {
         closeTray()
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, error in
-            if let error {
-                DispatchQueue.main.async { NSAlert(error: error).runModal() }
-            }
-        }
+        TrayItem.open(url)
     }
 
     // MARK: - Drag and drop onto the status item
 
-    private func appURLs(from info: NSDraggingInfo) -> [URL] {
+    private func trayURLs(from info: NSDraggingInfo) -> [URL] {
         let urls = info.draggingPasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL] ?? []
-        return urls.filter { $0.pathExtension.lowercased() == "app" }
+        return urls.filter(TrayItem.isAccepted)
     }
 
     func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !appURLs(from: sender).isEmpty else { return [] }
+        guard !trayURLs(from: sender).isEmpty else { return [] }
         statusItem.button?.highlight(true)
         return .copy
     }
 
     func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        appURLs(from: sender).isEmpty ? [] : .copy
+        trayURLs(from: sender).isEmpty ? [] : .copy
     }
 
     func draggingExited(_ sender: NSDraggingInfo?) {
@@ -91,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         statusItem.button?.highlight(false)
-        let urls = appURLs(from: sender)
+        let urls = trayURLs(from: sender)
         urls.forEach { store.add($0) }
         return !urls.isEmpty
     }

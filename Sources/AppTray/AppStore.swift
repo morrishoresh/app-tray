@@ -1,6 +1,6 @@
 import Foundation
 
-/// Persists the list of added app bundle paths in UserDefaults.
+/// Persists the list of added app bundle and script paths in UserDefaults.
 final class AppStore: ObservableObject {
     private static let key = "appPaths"
 
@@ -12,7 +12,7 @@ final class AppStore: ObservableObject {
         paths = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
     }
 
-    /// Added apps that still exist on disk, in the order the user arranged them.
+    /// Added apps and scripts that still exist on disk, in the order the user arranged them.
     var apps: [URL] {
         paths
             .filter { FileManager.default.fileExists(atPath: $0) }
@@ -22,7 +22,7 @@ final class AppStore: ObservableObject {
     /// Adds `url` before `target`, or at the end when `target` is nil or not in the tray.
     func add(_ url: URL, before target: URL? = nil) {
         let path = url.standardizedFileURL.path
-        guard url.pathExtension.lowercased() == "app", !paths.contains(path) else { return }
+        guard TrayItem.isAccepted(url), !paths.contains(path) else { return }
         if let target, let index = paths.firstIndex(of: target.standardizedFileURL.path) {
             paths.insert(path, at: index)
         } else {

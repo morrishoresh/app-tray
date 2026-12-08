@@ -35,7 +35,7 @@ private final class HoverState: ObservableObject {
     @Published var hovering = false
 }
 
-/// Grid of added apps shown in the tray panel.
+/// Grid of added apps and scripts shown in the tray panel.
 struct TrayView: View {
     @ObservedObject var store: AppStore
     let onOpen: (URL) -> Void
@@ -55,7 +55,7 @@ struct TrayView: View {
                     Image(systemName: "tray")
                         .font(.system(size: 32))
                         .foregroundStyle(.secondary)
-                    Text("Drag apps here or onto the menu bar icon")
+                    Text("Drag apps or scripts here or onto the menu bar icon")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
@@ -120,7 +120,7 @@ struct TrayView: View {
             state.dragging = nil
             let point = NSEvent.mouseLocation
             guard let frame = trayFrame(), !frame.contains(point) else { return }
-            VanishEffect.show(NSWorkspace.shared.icon(forFile: url.path), at: point)
+            VanishEffect.show(TrayItem.icon(for: url), at: point)
             withAnimation { store.remove(url) }
         }
         let provider = NSItemProvider()
@@ -159,7 +159,7 @@ private struct AppCell: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+            Image(nsImage: TrayItem.icon(for: url))
                 .resizable()
                 .frame(width: 52, height: 52)
             Text(name)
@@ -178,7 +178,7 @@ private struct AppCell: View {
         .onTapGesture(perform: open)
         .help(name)
         .contextMenu {
-            Button("Open", action: open)
+            Button(TrayItem.isScript(url) ? "Run" : "Open", action: open)
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             Divider()
             Button("Remove from Tray", action: remove)
@@ -186,7 +186,7 @@ private struct AppCell: View {
     }
 }
 
-/// Adds the .app bundles among dropped file URLs, before `target` or at the end.
+/// Adds the .app bundles and scripts among dropped file URLs, before `target` or at the end.
 private func addApps(from providers: [NSItemProvider], before target: URL?, store: AppStore) -> Bool {
     let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
     for provider in fileProviders {
@@ -198,7 +198,7 @@ private func addApps(from providers: [NSItemProvider], before target: URL?, stor
     return !fileProviders.isEmpty
 }
 
-/// Per-cell drop target: live-reorders a drag from within the tray, or inserts apps dropped from outside.
+/// Per-cell drop target: live-reorders a drag from within the tray, or inserts apps and scripts dropped from outside.
 private struct GridDropDelegate: DropDelegate {
     let target: URL
     let store: AppStore
