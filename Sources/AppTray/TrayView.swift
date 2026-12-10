@@ -35,6 +35,33 @@ private final class HoverState: ObservableObject {
     @Published var hovering = false
 }
 
+/// Bundle identifiers of running apps, for the dot under their icons.
+private final class RunningApps: ObservableObject {
+    @Published private(set) var bundleIDs: Set<String> = []
+    private var observers: [NSObjectProtocol] = []
+
+    init() {
+        refresh()
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
+        }
+    }
+
+    deinit {
+        observers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+    }
+
+    func isRunning(_ url: URL) -> Bool {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        return bundleIDs.contains(id)
+    }
+
+    private func refresh() {
+        bundleIDs = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+    }
+}
+
 /// Grid of added apps and scripts shown in the tray panel.
 struct TrayView: View {
     @ObservedObject var store: AppStore
@@ -43,6 +70,7 @@ struct TrayView: View {
     let trayFrame: () -> NSRect?
 
     @StateObject private var state = TrayState()
+    @StateObject private var running = RunningApps()
 
     private static let columns = 4
     private static let cellSize = CGSize(width: 84, height: 96)
@@ -51,16 +79,25 @@ struct TrayView: View {
         let apps = store.apps
         VStack(spacing: 0) {
             if apps.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    Image(systemName: "plus.app")
+                        .font(.system(size: 34, weight: .light))
+                        .foregroundStyle(state.dropTargeted ? Color.accentColor : Color.secondary)
                     Text("Drag apps or scripts here or onto the menu bar icon")
                         .font(.callout)
                         .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 140)
+                // Drop zone; the tray-wide drop highlight replaces it while a drag is over the tray.
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.04)))
+                        .opacity(state.dropTargeted ? 0 : 1)
+                )
+                .padding(12)
             } else {
                 ScrollView {
                     LazyVGrid(
@@ -68,8 +105,8 @@ struct TrayView: View {
                         spacing: 4
                     ) {
                         ForEach(apps, id: \.self) { url in
-                            AppCell(url: url, open: { onOpen(url) }, remove: { store.remove(url) })
-                                .opacity(state.dragging == url ? 0.3 : 1)
+                            AppCell(url: url, running: running.isRunning(url), dragged: state.dragging == url,
+                                    open: { onOpen(url) }, remove: { store.remove(url) })
                                 .onDrag { beginDrag(url) }
                                 .onDrop(of: [trayItemType, .fileURL], delegate: GridDropDelegate(target: url, store: store, state: state))
                         }
@@ -91,7 +128,8 @@ struct TrayView: View {
 
             HStack {
                 Toggle("Launch at Login", isOn: $state.launchAtLogin)
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
                     .onChange(of: state.launchAtLogin, perform: setLaunchAtLogin)
                 Spacer()
                 if !apps.isEmpty {
@@ -106,10 +144,15 @@ struct TrayView: View {
         }
         .frame(width: CGFloat(Self.columns) * (Self.cellSize.width + 4) + 20)
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(Color.accentColor, lineWidth: 2)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.accentColor.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [7, 4])))
+                .shadow(color: Color.accentColor.opacity(0.5), radius: 6)
+                .padding(5)
                 .opacity(state.dropTargeted ? 1 : 0)
-                .padding(4)
+                .allowsHitTesting(false)
+                .animation(.easeOut(duration: 0.15), value: state.dropTargeted)
         )
         .onDrop(of: [.fileURL], isTargeted: $state.dropTargeted) { addApps(from: $0, before: nil, store: store) }
     }
@@ -150,6 +193,10 @@ struct TrayView: View {
 
 private struct AppCell: View {
     let url: URL
+    /// Shows a dot under the icon, as in the Dock.
+    let running: Bool
+    /// Being dragged to a new position: shown as an empty slot.
+    let dragged: Bool
     let open: () -> Void
     let remove: () -> Void
 
@@ -158,21 +205,35 @@ private struct AppCell: View {
     private var name: String { FileManager.default.displayName(atPath: url.path) }
 
     var body: some View {
-        VStack(spacing: 4) {
+        let lifted = hover.hovering && !dragged
+        VStack(spacing: 2) {
+            // The icon rises toward the pointer, with its shadow spreading.
             Image(nsImage: TrayItem.icon(for: url))
                 .resizable()
                 .frame(width: 52, height: 52)
+                .shadow(color: .black.opacity(lifted ? 0.35 : 0.2), radius: lifted ? 6 : 2.5, y: lifted ? 4 : 1.5)
+                .scaleEffect(lifted ? 1.08 : 1)
+                .offset(y: lifted ? -2 : 0)
+            Circle()
+                .fill(Color.primary.opacity(0.7))
+                .frame(width: 4, height: 4)
+                .opacity(running ? 1 : 0)
             Text(name)
                 .font(.system(size: 11))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .frame(height: 28, alignment: .top)
         }
+        .opacity(dragged ? 0.25 : 1)
         .frame(width: 84, height: 96)
         .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color.primary.opacity(hover.hovering ? 0.1 : 0))
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color.primary.opacity(lifted ? 0.08 : 0))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(dragged ? Color.secondary.opacity(0.5) : Color.white.opacity(lifted ? 0.12 : 0),
+                                  style: StrokeStyle(lineWidth: dragged ? 1.5 : 0.5, dash: dragged ? [5, 3] : [])))
         )
+        .animation(.spring(response: 0.25, dampingFraction: 0.65), value: lifted)
         .contentShape(Rectangle())
         .onHover { hover.hovering = $0 }
         .onTapGesture(perform: open)
