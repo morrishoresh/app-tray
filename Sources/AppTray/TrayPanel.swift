@@ -1,15 +1,26 @@
 import AppKit
 import SwiftUI
 
+/// Top-left corner the tray was dragged to, in screen coordinates, kept across launches; nil puts it under the status item.
+final class PanelPosition: ObservableObject {
+    private static let key = "trayTopLeft"
+
+    @Published var topLeft: NSPoint? = UserDefaults.standard.string(forKey: PanelPosition.key).map(NSPointFromString) {
+        didSet { UserDefaults.standard.set(topLeft.map(NSStringFromPoint), forKey: Self.key) }
+    }
+}
+
 /// Borderless floating panel used for the tray instead of NSPopover, which closes itself
 /// when other apps activate. This panel only closes when AppDelegate orders it out.
 final class TrayPanel: NSPanel {
     private weak var anchor: NSStatusBarButton?
+    private let position: PanelPosition
     private var resizeObserver: NSObjectProtocol?
     private let onEscape: () -> Void
 
-    init<Content: View>(rootView: Content, anchor: NSStatusBarButton, onEscape: @escaping () -> Void) {
+    init<Content: View>(rootView: Content, anchor: NSStatusBarButton, position: PanelPosition, onEscape: @escaping () -> Void) {
         self.anchor = anchor
+        self.position = position
         self.onEscape = onEscape
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
@@ -25,7 +36,7 @@ final class TrayPanel: NSPanel {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         contentView = NSHostingView(rootView: content)
 
-        // The grid grows as apps are added; keep the top edge pinned below the menu bar.
+        // The grid grows as apps are added; keep the top edge where it is, below the menu bar or where it was dragged.
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: self, queue: .main) { [weak self] _ in
             self?.reposition()
         }
@@ -53,8 +64,29 @@ final class TrayPanel: NSPanel {
         makeKey()
     }
 
-    /// Centers the panel under the status item, kept on screen.
+    /// Called when the header's move handle finishes dragging the tray.
+    func endMove() {
+        position.topLeft = NSPoint(x: frame.minX, y: frame.maxY)
+        reposition()
+    }
+
+    func resetPosition() {
+        position.topLeft = nil
+        reposition()
+    }
+
+    /// Puts the panel where it was dragged, or centers it under the status item; kept on screen either way.
     func reposition() {
+        // A dragged position on a screen that is no longer attached falls back to the status item.
+        if let topLeft = position.topLeft,
+           let screen = NSScreen.screens.first(where: { $0.frame.insetBy(dx: -1, dy: -1).contains(topLeft) }) {
+            let visible = screen.visibleFrame
+            let origin = NSPoint(x: min(max(topLeft.x, visible.minX), visible.maxX - frame.width),
+                                 y: max(min(topLeft.y, visible.maxY) - frame.height, visible.minY))
+            if frame.origin != origin { setFrameOrigin(origin) }
+            invalidateShadow()
+            return
+        }
         guard let button = anchor, let buttonWindow = button.window else { return }
         let buttonFrame = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         let visible = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? .zero

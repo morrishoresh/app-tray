@@ -65,8 +65,11 @@ private final class RunningApps: ObservableObject {
 /// Grid of added apps and scripts shown in the tray panel.
 struct TrayView: View {
     @ObservedObject var store: AppStore
+    let position: PanelPosition
     let onOpen: (URL) -> Void
     let onClose: () -> Void
+    /// Puts the tray back under the status item after it was dragged elsewhere.
+    let onResetPosition: () -> Void
     /// Screen frame of the tray's window, to tell whether a drag was released outside it.
     let trayFrame: () -> NSRect?
 
@@ -79,7 +82,7 @@ struct TrayView: View {
     var body: some View {
         let apps = store.apps
         VStack(spacing: 0) {
-            TrayHeader(onClose: onClose)
+            TrayHeader(position: position, onClose: onClose, onResetPosition: onResetPosition)
             if apps.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "plus.app")
@@ -193,10 +196,21 @@ struct TrayView: View {
     }
 }
 
-/// Close button along the top of the tray.
+/// Pointer over the header's buttons or move handle, and whether the tray is being dragged.
+private final class HeaderState: ObservableObject {
+    @Published var closeHovered = false
+    @Published var resetHovered = false
+    @Published var handleHovered = false
+    @Published var dragging = false
+}
+
+/// Close button, the strip that moves the tray with a grabber in the middle, and, once moved, a button that puts it
+/// back under the menu-bar icon.
 private struct TrayHeader: View {
+    @ObservedObject var position: PanelPosition
     let onClose: () -> Void
-    @StateObject private var hover = HoverState()
+    let onResetPosition: () -> Void
+    @StateObject private var state = HeaderState()
 
     var body: some View {
         HStack(spacing: 0) {
@@ -204,22 +218,93 @@ private struct TrayHeader: View {
             Button(action: onClose) {
                 Image(systemName: "xmark")
                     .font(.system(size: 7, weight: .heavy))
-                    .foregroundStyle(hover.hovering ? Color.white : Color.secondary)
+                    .foregroundStyle(state.closeHovered ? Color.white : Color.secondary)
                     .frame(width: 14, height: 14)
-                    .background(Circle().fill(hover.hovering ? Color.red : Color.primary.opacity(0.12)))
-                    .overlay(Circle().strokeBorder(Color.black.opacity(hover.hovering ? 0.15 : 0), lineWidth: 0.5))
+                    .background(Circle().fill(state.closeHovered ? Color.red : Color.primary.opacity(0.12)))
+                    .overlay(Circle().strokeBorder(Color.black.opacity(state.closeHovered ? 0.15 : 0), lineWidth: 0.5))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .onHover { hover.hovering = $0 }
+            .onHover { state.closeHovered = $0 }
             .help("Close (Esc)")
             .padding(.horizontal, 10)
-            Spacer()
+            MoveHandle { state.dragging = $0 }
+                .onHover { state.handleHovered = $0 }
+            Button(action: onResetPosition) {
+                Image(systemName: "arrow.counterclockwise")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(state.resetHovered ? Color.primary : Color.secondary)
+                    .frame(width: 14, height: 14)
+                    .background(Circle().fill(Color.primary.opacity(state.resetHovered ? 0.2 : 0.12)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { state.resetHovered = $0 }
+            .help("Reset Position")
+            .padding(.horizontal, 10)
+            .opacity(position.topLeft == nil ? 0 : 1)
+            .disabled(position.topLeft == nil)
         }
+        .overlay(grabber.allowsHitTesting(false))
         .frame(height: 24)
         // Clear of the tray's rounded top edge.
         .padding(.vertical, 6)
-        .animation(.easeOut(duration: 0.15), value: hover.hovering)
+        .animation(.easeOut(duration: 0.15), value: state.closeHovered)
+        .animation(.easeOut(duration: 0.15), value: state.resetHovered)
+        .animation(.easeOut(duration: 0.15), value: position.topLeft == nil)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.handleHovered)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: state.dragging)
+    }
+
+    /// Widens under the pointer and takes the accent color while the tray is dragged.
+    private var grabber: some View {
+        let active = state.handleHovered || state.dragging
+        return Capsule()
+            .fill(state.dragging
+                  ? AnyShapeStyle(Color.accentColor)
+                  : AnyShapeStyle(LinearGradient(colors: [Color.secondary.opacity(active ? 0.75 : 0.45), Color.secondary.opacity(active ? 0.55 : 0.3)],
+                                                 startPoint: .top, endPoint: .bottom)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.15), radius: 0.5, y: 0.5)
+            .frame(width: active ? 52 : 38, height: 5)
+    }
+}
+
+/// Strip along the top of the tray that moves it when dragged. Tracks the drag itself rather than with performDrag,
+/// so it knows when the drag ends.
+private struct MoveHandle: NSViewRepresentable {
+    /// Called with true when a drag starts and false when it ends.
+    let onDragging: (Bool) -> Void
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.toolTip = "Drag to move the tray"
+        view.onDragging = onDragging
+        return view
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.onDragging = onDragging
+    }
+
+    final class HandleView: NSView {
+        var onDragging: ((Bool) -> Void)?
+
+        override func mouseDown(with event: NSEvent) {
+            guard let panel = window as? TrayPanel else { return }
+            onDragging?(true)
+            defer { onDragging?(false) }
+            let start = NSEvent.mouseLocation, origin = panel.frame.origin
+            var moved = false
+            while let next = panel.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
+                let now = NSEvent.mouseLocation
+                panel.setFrameOrigin(NSPoint(x: origin.x + now.x - start.x, y: origin.y + now.y - start.y))
+                moved = true
+            }
+            if moved { panel.endMove() }
+        }
+
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
     }
 }
 

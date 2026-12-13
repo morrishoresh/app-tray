@@ -7,6 +7,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private var panel: TrayPanel?
+    private let position = PanelPosition()
     private let store = AppStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -41,11 +42,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let panel = TrayPanel(
             rootView: TrayView(
                 store: store,
+                position: position,
                 onOpen: { [weak self] url in self?.open(url) },
                 onClose: { [weak self] in self?.closeTray() },
+                onResetPosition: { [weak self] in self?.panel?.resetPosition() },
                 trayFrame: { [weak self] in self?.panel?.frame }
             ),
             anchor: sender,
+            position: position,
             onEscape: { [weak self] in self?.closeTray() }
         )
         panel.show()
