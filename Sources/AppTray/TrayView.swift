@@ -66,6 +66,7 @@ private final class RunningApps: ObservableObject {
 struct TrayView: View {
     @ObservedObject var store: AppStore
     let onOpen: (URL) -> Void
+    let onClose: () -> Void
     /// Screen frame of the tray's window, to tell whether a drag was released outside it.
     let trayFrame: () -> NSRect?
 
@@ -78,6 +79,7 @@ struct TrayView: View {
     var body: some View {
         let apps = store.apps
         VStack(spacing: 0) {
+            TrayHeader(onClose: onClose)
             if apps.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "plus.app")
@@ -188,6 +190,36 @@ struct TrayView: View {
         }
         let actual = service.status == .enabled
         if state.launchAtLogin != actual { state.launchAtLogin = actual }
+    }
+}
+
+/// Close button along the top of the tray.
+private struct TrayHeader: View {
+    let onClose: () -> Void
+    @StateObject private var hover = HoverState()
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // On the left, like a window's close button; turns red under the pointer.
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7, weight: .heavy))
+                    .foregroundStyle(hover.hovering ? Color.white : Color.secondary)
+                    .frame(width: 14, height: 14)
+                    .background(Circle().fill(hover.hovering ? Color.red : Color.primary.opacity(0.12)))
+                    .overlay(Circle().strokeBorder(Color.black.opacity(hover.hovering ? 0.15 : 0), lineWidth: 0.5))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover.hovering = $0 }
+            .help("Close (Esc)")
+            .padding(.horizontal, 10)
+            Spacer()
+        }
+        .frame(height: 24)
+        // Clear of the tray's rounded top edge.
+        .padding(.vertical, 6)
+        .animation(.easeOut(duration: 0.15), value: hover.hovering)
     }
 }
 
