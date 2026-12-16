@@ -141,7 +141,11 @@ struct TrayView: View {
                     Text("Drag out to remove")
                         .foregroundStyle(.tertiary)
                 }
-                Button("Quit") { NSApp.terminate(nil) }
+                Button("Quit") {
+                    // Quitting while the tray is open can leave the auto-hidden Dock unable to slide in, so it closes first.
+                    onClose()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { NSApp.terminate(nil) }
+                }
             }
             .font(.caption)
             .padding(.horizontal, 12)
