@@ -34,7 +34,7 @@ final class TrayPanel: NSPanel {
         let content = rootView
             .background(GlassBackground(cornerRadius: 12))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        contentView = NSHostingView(rootView: content)
+        contentView = TrayHostingView(rootView: AnyView(content))
 
         // The grid grows as apps are added; keep the top edge where it is, below the menu bar or where it was dragged.
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: self, queue: .main) { [weak self] _ in
@@ -95,6 +95,41 @@ final class TrayPanel: NSPanel {
         if frame.origin != origin { setFrameOrigin(origin) }
         invalidateShadow()
     }
+}
+
+/// Hosting view that keeps tray items from being dropped outside the app. It is the dragging source of SwiftUI's
+/// .onDrag, so its operation mask decides which destinations may accept the drag. Outside the app the mask is empty:
+/// the desktop, the Trash and other apps refuse the drop, and the tray removes the item on release instead.
+/// NSHostingView's NSDraggingSource methods are public but not open, so the override is added through the runtime.
+final class TrayHostingView: NSHostingView<AnyView> {
+    private typealias MaskFunction = @convention(c) (AnyObject, Selector, NSDraggingSession, NSDraggingContext) -> NSDragOperation
+
+    private static let selector = #selector(NSDraggingSource.draggingSession(_:sourceOperationMaskFor:))
+
+    /// NSHostingView's own implementation, used within the app.
+    private static let inheritedMask: MaskFunction? = {
+        guard let imp = class_getMethodImplementation(NSHostingView<AnyView>.self, selector) else { return nil }
+        return unsafeBitCast(imp, to: MaskFunction.self)
+    }()
+
+    private static let installOverride: Void = {
+        guard let method = class_getInstanceMethod(NSHostingView<AnyView>.self, selector) else { return }
+        let block: @convention(block) (AnyObject, NSDraggingSession, NSDraggingContext) -> NSDragOperation = { view, session, context in
+            // No slide back to the tray when nothing accepts the drop: the item is removed on release.
+            session.animatesToStartingPositionsOnCancelOrFail = false
+            guard context == .withinApplication else { return [] }
+            return inheritedMask?(view, selector, session, context) ?? .move
+        }
+        class_addMethod(TrayHostingView.self, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+    }()
+
+    required init(rootView: AnyView) {
+        _ = Self.installOverride
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
 
 /// The system glass material (macOS 26+), falling back to the popover material on older systems.
